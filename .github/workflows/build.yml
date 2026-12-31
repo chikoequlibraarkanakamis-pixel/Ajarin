@@ -26,29 +26,41 @@ jobs:
         with:
           packages: 'platform-tools'
 
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
       - name: Extract project zip
         run: |
           unzip -o ajarin-native.zip -d extracted
-          GRADLEW=$(find extracted -name gradlew -type f | head -n 1)
-          if [ -z "$GRADLEW" ]; then
-            echo "ERROR: gradlew tidak ditemukan di dalam zip"
-            exit 1
-          fi
-          echo "PROJECT_DIR=$(dirname $GRADLEW)" >> $GITHUB_ENV
-          echo "Proyek ditemukan di: $(dirname $GRADLEW)"
+          cd extracted/ajarin-native
+          echo "PROJECT_DIR=$(pwd)" >> $GITHUB_ENV
+
+      - name: Install dependencies
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: npm install
+
+      - name: Add Android platform
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: npx cap add android
+
+      - name: Sync web assets
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: npx cap sync android
 
       - name: Grant execute permission
-        working-directory: ${{ env.PROJECT_DIR }}
+        working-directory: ${{ env.PROJECT_DIR }}/android
         run: chmod +x gradlew
 
       - name: Build Release APK
-        working-directory: ${{ env.PROJECT_DIR }}
+        working-directory: ${{ env.PROJECT_DIR }}/android
         run: ./gradlew assembleRelease
 
       - name: Upload APK to Release
         uses: softprops/action-gh-release@v2
         with:
-          files: ${{ env.PROJECT_DIR }}/app/build/outputs/apk/release/*.apk
+          files: ${{ env.PROJECT_DIR }}/android/app/build/outputs/apk/release/*.apk
           tag_name: v${{ github.run_number }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
