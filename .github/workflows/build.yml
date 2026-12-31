@@ -2,6 +2,11 @@ name: Build APK Ajarin
 
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - ajarin-native.zip
+      - .github/workflows/build.yml
 
 permissions:
   contents: write
