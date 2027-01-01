@@ -48,7 +48,8 @@ jobs:
           unzip -o ajarin-native.zip -d extracted
           cd extracted/ajarin-native
           echo "PROJECT_DIR=$(pwd)" >> $GITHUB_ENV
-          CODE=$((1000 + GITHUB_RUN_NUMBER))
+          CODE=$(grep -oP "const VER_CODE=\K[0-9]+" www/index.html | head -n 1)
+          [ -n "$CODE" ] || { echo "::error::VER_CODE tidak ditemukan di index.html"; exit 1; }
           VER=$(grep -oP "const VER='\K[^']+" www/index.html | head -n 1)
           [ -n "$VER" ] || { echo "::error::VER tidak ditemukan di index.html"; exit 1; }
           echo "CODE=$CODE" >> $GITHUB_ENV
