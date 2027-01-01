@@ -64,6 +64,10 @@ jobs:
         working-directory: ${{ env.PROJECT_DIR }}
         run: npx cap add android
 
+      - name: Generate app icon dari assets/
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: npx capacitor-assets generate --android
+
       - name: Patch Android project (kode native + izin)
         working-directory: ${{ env.PROJECT_DIR }}
         run: python3 scripts/patch-android.py $CODE
