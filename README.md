@@ -2,7 +2,7 @@
 
 Aplikasi Android kebiasaan belajar harian. APK ada di halaman Releases.
 
-- **Versi saat ini**: 2.6 (code 1018)
+- **Versi saat ini**: 2.6 (code 1100)
 
 ## Cara build
 
