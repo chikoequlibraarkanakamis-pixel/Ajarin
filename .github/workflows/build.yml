@@ -3,6 +3,7 @@ name: Build APK Ajarin
 on:
   push:
     branches: [main]
+    paths: ["ajarin-native.zip", ".github/workflows/build.yml"]
   workflow_dispatch:
 
 jobs:
@@ -10,8 +11,19 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      actions: write
 
     steps:
+      - name: Hapus artifact lama
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api --paginate "repos/$GITHUB_REPOSITORY/actions/artifacts" --jq '.artifacts[].id' |
+            while read -r id; do
+              gh api -X DELETE "repos/$GITHUB_REPOSITORY/actions/artifacts/$id"
+            done
+
       - name: Checkout
         uses: actions/checkout@v4
 
@@ -36,6 +48,12 @@ jobs:
           unzip -o ajarin-native.zip -d extracted
           cd extracted/ajarin-native
           echo "PROJECT_DIR=$(pwd)" >> $GITHUB_ENV
+          CODE=$((1000 + GITHUB_RUN_NUMBER))
+          VER=$(grep -oP "const VER='\K[^']+" www/index.html | head -n 1)
+          [ -n "$VER" ] || { echo "::error::VER tidak ditemukan di index.html"; exit 1; }
+          echo "CODE=$CODE" >> $GITHUB_ENV
+          echo "TAG=build-$GITHUB_RUN_NUMBER" >> $GITHUB_ENV
+          echo "VER=$VER" >> $GITHUB_ENV
 
       - name: Install dependencies
         working-directory: ${{ env.PROJECT_DIR }}
@@ -47,7 +65,7 @@ jobs:
 
       - name: Patch Android project (kode native + izin)
         working-directory: ${{ env.PROJECT_DIR }}
-        run: python3 scripts/patch-android.py ${{ github.run_number }}
+        run: python3 scripts/patch-android.py $CODE
 
       - name: Sync web assets
         working-directory: ${{ env.PROJECT_DIR }}
@@ -61,16 +79,86 @@ jobs:
         working-directory: ${{ env.PROJECT_DIR }}/android
         run: ./gradlew assembleRelease
 
-      - name: Rename APK jadi ajarin.apk
+      - name: Tanda tangani APK jadi Ajarin.apk
         working-directory: ${{ env.PROJECT_DIR }}/android/app/build/outputs/apk/release
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          CERT_LAMA: "1922e941f80d677ff94d183d0d2cd5559be7a6ce3a2d2141cf3b0d65953d4e91"
         run: |
-          apk_file=$(ls *.apk | head -n 1)
-          cp "$apk_file" ajarin.apk
+          if [ -z "$KEYSTORE_BASE64" ] || [ -z "$KEYSTORE_PASSWORD" ] || [ -z "$KEY_ALIAS" ]; then
+            echo "::error::Secrets KEYSTORE_BASE64 / KEYSTORE_PASSWORD / KEY_ALIAS belum lengkap."
+            exit 1
+          fi
+          printf '%s' "$KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > "$RUNNER_TEMP/ajarin.keystore"
+          SIGNER=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -n 1)
+          "$SIGNER" sign --ks "$RUNNER_TEMP/ajarin.keystore" --ks-key-alias "$KEY_ALIAS" \
+            --ks-pass env:KEYSTORE_PASSWORD --key-pass env:KEYSTORE_PASSWORD \
+            --out Ajarin.apk "$(ls *unsigned.apk | head -n 1)"
+          CERT=$("$SIGNER" verify --print-certs Ajarin.apk | grep -m1 "SHA-256" | awk '{print $NF}')
+          if [ "$CERT" != "$CERT_LAMA" ]; then
+            echo "::error::Kunci berbeda dari rilis 2.6, APK tidak bisa menimpa versi lama."
+            exit 1
+          fi
+
+      - name: Buat version.json (untuk minggu.my.id)
+        run: |
+          mkdir -p out
+          cp "$PROJECT_DIR/android/app/build/outputs/apk/release/Ajarin.apk" out/Ajarin.apk
+          python3 - <<'PY'
+          import json, os
+          notes = []
+          if os.path.exists('catatan.txt'):
+              notes = [l.strip().lstrip('-').strip() for l in open('catatan.txt', encoding='utf-8') if l.strip()]
+          e = os.environ
+          json.dump({
+              'versionCode': int(e['CODE']),
+              'versionName': e['VER'],
+              'apk': 'https://github.com/%s/releases/download/%s/Ajarin.apk' % (e['GITHUB_REPOSITORY'], e['TAG']),
+              'catatan': notes,
+          }, open('out/version.json', 'w'), ensure_ascii=False, indent=2)
+          PY
+          cat out/version.json
 
       - name: Upload APK to Release
         uses: softprops/action-gh-release@v2
         with:
-          files: ${{ env.PROJECT_DIR }}/android/app/build/outputs/apk/release/ajarin.apk
-          tag_name: v${{ github.run_number }}
+          files: |
+            out/Ajarin.apk
+            out/version.json
+          tag_name: ${{ env.TAG }}
+          name: Ajarin build ${{ github.run_number }}
+          make_latest: true
+
+      - name: Hapus rilis lama (sisakan 3 terbaru)
+        continue-on-error: true
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release list -R "$GITHUB_REPOSITORY" --limit 200 --json tagName \
+            --jq '([.[].tagName | select(startswith("build-"))] | sort_by(ltrimstr("build-") | tonumber) | reverse | .[3:][]), (.[].tagName | select(startswith("v")))' |
+            while read -r tag; do
+              gh release delete "$tag" -R "$GITHUB_REPOSITORY" --yes --cleanup-tag
+            done
+
+      - name: Perbarui README (versi dan catatan)
+        run: |
+          git pull --rebase origin "$GITHUB_REF_NAME"
+          python3 - <<'PY'
+          import json, re
+          v = json.load(open('out/version.json', encoding='utf-8'))
+          s = open('README.md', encoding='utf-8').read()
+          s = re.sub(r'(\*\*Versi saat ini\*\*: ).*', lambda m: '%s%s (code %d)' % (m.group(1), v['versionName'], v['versionCode']), s)
+          block = '<!-- catatan:mulai -->\n## Yang baru di %s\n\n%s\n<!-- catatan:selesai -->' % (v['versionName'], ''.join('- %s\n' % n for n in v['catatan']))
+          pattern = r'<!-- catatan:mulai -->.*?<!-- catatan:selesai -->'
+          if re.search(pattern, s, re.S):
+              s = re.sub(pattern, lambda m: block, s, flags=re.S)
+          else:
+              s = s.rstrip() + '\n\n' + block + '\n'
+          open('README.md', 'w', encoding='utf-8').write(s)
+          PY
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add README.md
+          git diff --cached --quiet || { git commit -m "README: perbarui versi dan catatan" && git push origin "HEAD:$GITHUB_REF_NAME"; }
