@@ -45,6 +45,10 @@ jobs:
         working-directory: ${{ env.PROJECT_DIR }}
         run: npx cap add android
 
+      - name: Patch Android project (kode native + izin)
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: python3 scripts/patch-android.py ${{ github.run_number }}
+
       - name: Sync web assets
         working-directory: ${{ env.PROJECT_DIR }}
         run: npx cap sync android
@@ -57,10 +61,16 @@ jobs:
         working-directory: ${{ env.PROJECT_DIR }}/android
         run: ./gradlew assembleRelease
 
+      - name: Rename APK jadi ajarin.apk
+        working-directory: ${{ env.PROJECT_DIR }}/android/app/build/outputs/apk/release
+        run: |
+          apk_file=$(ls *.apk | head -n 1)
+          cp "$apk_file" ajarin.apk
+
       - name: Upload APK to Release
         uses: softprops/action-gh-release@v2
         with:
-          files: ${{ env.PROJECT_DIR }}/android/app/build/outputs/apk/release/*.apk
+          files: ${{ env.PROJECT_DIR }}/android/app/build/outputs/apk/release/ajarin.apk
           tag_name: v${{ github.run_number }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
